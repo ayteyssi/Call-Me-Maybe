@@ -1,0 +1,229 @@
+from llm_sdk.llm_sdk import Small_LLM_Model  # type: ignore[attr-defined]
+import numpy as np
+from typing import Callable, Any
+import json
+
+
+class GenerationError(Exception):
+    def __init__(self, message: str) -> None:
+        self.message = message
+        super().__init__(message)
+
+
+class ConstrainDecoding:
+    def __init__(self, llm: Small_LLM_Model) -> None:
+        self.llm = llm
+        self.encoded_false = llm.encode("false").tolist()[0]
+        self.encoded_true = llm.encode("true").tolist()[0]
+
+    def get_constrained_next_token(self,
+                                   tokens: list[int],
+                                   valid_next_tokens: list[int]) -> int:
+        logits = self.llm.get_logits_from_input_ids(tokens)
+        constrained_logits = list()
+
+        for i in valid_next_tokens:
+            constrained_logits.append(logits[i])
+        return valid_next_tokens[np.argmax(constrained_logits)]
+
+    def get_constrained_value(self,
+                              tokens: list[int],
+                              tree: dict) -> str:
+        while not isinstance(tree, str):
+            available_paths = list(tree.keys())
+            if len(available_paths) > 1:
+                next_token = self.get_constrained_next_token(tokens,
+                                                             available_paths)
+            else:
+                next_token = available_paths[0]
+            tokens.append(next_token)
+            tree = tree[next_token]
+        return tree
+
+    def get_parameter(self, prompt: str, param_type: str) -> tuple[str, Any]:
+        match param_type:
+            case "null":
+                content, value = self.extract_null(prompt)
+            case "number":
+                content, value = self.extract_number(prompt)
+            case "string":
+                prompt += '"'
+                content, value = self.extract_string(prompt)
+            case "boolean":
+                content, value = self.extract_boolean(prompt)
+            case "object":
+                prompt += '{'
+                content, value = self.extract_object_or_list(prompt)
+            case "list":
+                prompt += '['
+                content, value = self.extract_object_or_list(prompt)
+            case _:
+                content, value = self.extract_null(prompt)
+
+        return content, value
+
+    def extract(self, prompt: str, get_final: Callable) -> str:
+        generated_tokens = []
+        next_to_avoid = []
+
+        tokens = self.llm.encode(prompt).tolist()[0]
+        item = None
+
+        while not item:
+            next_token = self.llm.get_logits_from_input_ids(tokens)
+            for token in next_to_avoid:
+                next_token[token] = float("-inf")
+            next_token = int(np.argmax(next_token))
+            generated_tokens.append(next_token)
+            try:
+                item = get_final(generated_tokens)
+            except GenerationError:
+                next_to_avoid.append(next_token)
+                generated_tokens.pop()
+            else:
+                tokens.append(next_token)
+                next_to_avoid = []
+
+        return item
+
+    def extract_null(self, prompt: str) -> tuple[str, None]:
+        return "null", None
+
+    def extract_number(self, prompt: str) -> tuple[str, int | float]:
+
+        def get_final_number(generated_tokens: list[int]) -> None | str:
+            final = ""
+            dot = False
+            generated = self.llm.decode(generated_tokens)
+
+            for char in generated:
+                if char in "0123456789.":
+                    if char == '.':
+                        if not dot:
+                            dot = True
+                        else:
+                            raise GenerationError("Multiple points generated")
+                    final += char
+                else:
+                    return final
+            return None
+
+        number = self.extract(prompt, get_final_number)
+
+        if '.' in number:
+            return number, float(number)
+        return number, int(number)
+
+    def extract_string(self, prompt: str) -> tuple[str, str]:
+
+        def get_final_string(generated_tokens: list[int]) -> None | str:
+            final = ""
+            generated = self.llm.decode(generated_tokens)
+
+            i = 0
+            while i < len(generated):
+                if generated[i] == '\\':
+                    if i < len(generated) - 1:
+                        if (generated[i + 1] in
+                                ['"', '/', '\\', 'b', 'f', 'n', 'r', 't']):
+                            final += '\\' + generated[i + 1]
+                            i += 2
+                        else:
+                            raise GenerationError(
+                                "Bad character following a '\\'"
+                            )
+                    else:
+                        break
+                elif generated[i] != '"':
+                    final += generated[i]
+                    i += 1
+                else:
+                    final += '"'
+                    final = final.replace(r"\\", "\\")
+                    return final
+            return None
+
+        string = self.extract(prompt, get_final_string)
+        return '"' + string, string[:-1]
+
+    def extract_boolean(self, prompt: str) -> tuple[str, bool]:
+        diff_index = 0
+        for i in range(min(len(self.encoded_false), len(self.encoded_true))):
+            if self.encoded_false[i] != self.encoded_true[i]:
+                diff_index = i
+
+        tokens = self.llm.encode(prompt).tolist()[0]
+        for i in range(diff_index):
+            tokens += self.encoded_true[i]
+
+        logits = self.llm.get_logits_from_input_ids(tokens)
+        if (logits[self.encoded_false[diff_index]] >
+                logits[self.encoded_true[diff_index]]):
+            return "false", False
+        return "true", True
+
+    def extract_object_or_list(self, prompt: str) -> tuple[str, dict | list]:
+        if prompt.endswith('{'):
+            end = '}'
+        else:
+            end = ']'
+
+        def get_final_object_or_list(generated_tokens: list[int]
+                                     ) -> None | str:
+            if end == '}':
+                generated = "{"
+                delimiters = ['{']
+            else:
+                generated = "["
+                delimiters = ['[']
+            generated += self.llm.decode(generated_tokens)
+            count = 0
+
+            for i, char in enumerate(generated):
+                match delimiters[-1]:
+                    case '"':
+                        match char:
+                            case '"':
+                                if count % 2 == 0:
+                                    delimiters.pop()
+                                count = 0
+                            case '\\':
+                                count += 1
+                            case _:
+                                count = 0
+                    case _:
+                        match char:
+                            case '{':
+                                delimiters.append('{')
+                            case '[':
+                                delimiters.append('[')
+                            case '"':
+                                delimiters.append('"')
+                            case '}':
+                                if delimiters[-1] != '{':
+                                    raise GenerationError(
+                                        "Bad ending delimiter")
+                                delimiters.pop()
+                            case ']':
+                                if delimiters[-1] != '[':
+                                    raise GenerationError(
+                                        "Bad ending delimiter")
+                                delimiters.pop()
+                            case _:
+                                pass
+
+                if len(delimiters) == 0:
+                    return generated[:i + 1]
+            return None
+
+        value = self.extract(prompt, get_final_object_or_list)
+        if end == '}':
+            value = '{' + value
+        else:
+            value = '[' + value
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            value = dict() if end == '}' else list()
+
+        return value, json.dumps(value)

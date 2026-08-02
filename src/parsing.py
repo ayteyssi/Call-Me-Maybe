@@ -1,5 +1,10 @@
 from sys import argv
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    field_validator,
+    ValidationError
+)
 from enum import Enum
 import json
 from typing import Any
@@ -36,19 +41,40 @@ class Function(BaseModel):
 class Prompt(BaseModel):
     prompt: str
 
+    @field_validator('prompt')
+    def exclude_unicode(cls, prompt: str) -> str:
+        i = 0
+        while i < len(prompt):
+            if prompt[i] == '\\':
+                if prompt[i + 1] == 'u':
+                    raise ValueError(
+                        "This program doesnt work well with Unicode characters"
+                    )
+                else:
+                    i += 1
+            i += 1
+        return prompt
 
-def parse_functions_definition(json_file: str) -> list[dict]:
-    with open(json_file) as f:
-        functions = json.loads(f.read())
-    [Function(**function) for function in functions]
-    return (functions)
 
+def parse_file(json_file: str, model: type) -> list[dict]:
+    try:
+        with open(json_file) as f:
+            objects = json.loads(f.read())
+    except json.JSONDecodeError as e:
+        raise e
+    except Exception as e:
+        raise e
 
-def parse_prompts(json_file: str) -> list[Prompt]:
-    with open(json_file) as f:
-        prompts = json.loads(f.read())
-    [Prompt(**prompt) for prompt in prompts]
-    return prompts
+    for i, object in enumerate(objects):
+        try:
+            model(**object)
+        except ValidationError:
+            raise ValueError(
+                f"Format error in file {json_file}, at object number {i + 1}")
+        except Exception as e:
+            raise e
+
+    return objects
 
 
 def raise_argv_error() -> None:
@@ -109,12 +135,12 @@ def get_input() -> tuple[dict[str, list[dict]], str]:
     input = parse_argv()
     try:
         input["functions"] = (
-            parse_functions_definition(input["functions"]))
+            parse_file(input["functions"], Function))
     except json.JSONDecodeError as e:
         raise json.JSONDecodeError(f"{input["functions"]} - "
                                    + e.msg, e.doc, e.pos)
     try:
-        input["input"] = parse_prompts(input["input"])
+        input["input"] = parse_file(input["input"], Prompt)
     except json.JSONDecodeError as e:
         raise json.JSONDecodeError(f"{input["input"]} - "
                                    + e.msg, e.doc, e.pos)
