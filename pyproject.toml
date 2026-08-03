@@ -13,3 +13,6 @@ dependencies = [
     "huggingface-hub>=0.20.0",
     "accelerate>=1.14.0"
 ]
+
+[tool.mypy]
+follow_imports = "silent"

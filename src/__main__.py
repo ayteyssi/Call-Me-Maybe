@@ -1,14 +1,20 @@
 from .parsing import get_input
-from llm_sdk.llm_sdk import Small_LLM_Model  # type: ignore[attr-defined]
+from llm_sdk.llm_sdk import Small_LLM_Model
 from .engine import Engine
+import json
+from pathlib import Path
 
 
 def output_result(file: str, result: str) -> None:
     try:
+        Path(file).parent.mkdir(parents=True, exist_ok=True)
         with open(file, "w") as f:
             f.write(result)
-    except Exception as e:
-        raise e
+
+    except PermissionError:
+        print("Can't create file - Permission denied.")
+    except OSError as e:
+        print(f"ERROR: {e} ({type(e).__name__})")
 
 
 def main() -> None:
@@ -21,17 +27,8 @@ def main() -> None:
     llm = Small_LLM_Model()
     result = Engine(llm, params).process_prompts()
 
-    try:
-        output_result(output_file, result)
-    except Exception as e:
-        raise e
+    output_result(output_file, json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":
     main()
-    """llm = Small_LLM_Model()
-    tensors = llm.encode("<|im_start|>user\nChoose between 1 and 2.<|im_end|>"
-                         "\n<|im_start|>assistant\nI choose the number ")
-    print(tensors)
-    print(tensors.tolist())
-    print(tensors.tolist()[0])"""

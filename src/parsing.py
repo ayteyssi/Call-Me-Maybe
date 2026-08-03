@@ -1,10 +1,15 @@
 from sys import argv
-from pydantic import (
-    BaseModel,
-    Field,
-    field_validator,
-    ValidationError
-)
+try:
+    from pydantic import (
+        BaseModel,
+        Field,
+        field_validator,
+        ValidationError
+    )
+except ModuleNotFoundError:
+    print("Please run 'make install' command to install all dependencies "
+          "in your environnement")
+    exit()
 from enum import Enum
 import json
 from typing import Any
@@ -60,12 +65,21 @@ def parse_file(json_file: str, model: type) -> list[dict]:
     try:
         with open(json_file) as f:
             objects = json.loads(f.read())
+
     except json.JSONDecodeError as e:
         raise e
-    except Exception as e:
-        raise e
+    except FileNotFoundError:
+        raise FileNotFoundError(f"ERROR: File '{json_file}' not found.")
+    except UnicodeDecodeError:
+        raise ValueError("ERROR: Could not open file")
+    except OSError as e:
+        raise OSError(f"ERROR: {e} ({type(e).__name__})")
 
+    if not isinstance(objects, list):
+        raise ValueError(f"Format error in {json_file}")
     for i, object in enumerate(objects):
+        if not isinstance(object, dict):
+            raise ValueError(f"Format error in {json_file}")
         try:
             model(**object)
         except ValidationError:

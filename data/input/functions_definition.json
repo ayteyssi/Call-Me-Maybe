@@ -16,7 +16,7 @@
   },
   {
     "name": "fn_greet",
-    "description": "Generate a greeting message for a person by name.",
+    "description": "Generate a greeting message for a person by name and sex.",
     "parameters": {
       "name": {
         "type": "string"
@@ -67,5 +67,17 @@
     "returns": {
       "type": "string"
     }
+  },
+  {
+	"name": "fn_ask_gift",
+	"description": "Takes a list of possible gifts to ask for these gifts to Santa Claus.",
+	"parameters": {
+		"gifts": {
+			"type": "array"
+		}
+	},
+	"returns": {
+		"type": "string"
+	}
   }
 ]

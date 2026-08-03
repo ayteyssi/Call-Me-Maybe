@@ -1,5 +1,10 @@
-from llm_sdk.llm_sdk import Small_LLM_Model  # type: ignore[attr-defined]
-import numpy as np
+try:
+    from llm_sdk.llm_sdk import Small_LLM_Model
+    import numpy as np
+except ModuleNotFoundError:
+    print("Please run 'make install' command to install all dependencies "
+          "in your environnement")
+    exit()
 from typing import Callable, Any
 import json
 
@@ -15,6 +20,7 @@ class ConstrainDecoding:
         self.llm = llm
         self.encoded_false = llm.encode("false").tolist()[0]
         self.encoded_true = llm.encode("true").tolist()[0]
+        self.tokens_limit = 100
 
     def get_constrained_next_token(self,
                                    tokens: list[int],
@@ -41,6 +47,7 @@ class ConstrainDecoding:
         return tree
 
     def get_parameter(self, prompt: str, param_type: str) -> tuple[str, Any]:
+        value: Any
         match param_type:
             case "null":
                 content, value = self.extract_null(prompt)
@@ -52,28 +59,35 @@ class ConstrainDecoding:
             case "boolean":
                 content, value = self.extract_boolean(prompt)
             case "object":
-                prompt += '{'
-                content, value = self.extract_object_or_list(prompt)
-            case "list":
-                prompt += '['
-                content, value = self.extract_object_or_list(prompt)
+                content, value = self.extract_object_or_list(prompt, dict)
+            case "array":
+                content, value = self.extract_object_or_list(prompt, list)
             case _:
-                content, value = self.extract_null(prompt)
+                raise ValueError("Impossible to happen but now mypy is happy")
 
         return content, value
 
-    def extract(self, prompt: str, get_final: Callable) -> str:
+    def extract(self, prompt: str,
+                get_final: Callable[[list[int]], None | str]) -> str:
         generated_tokens = []
-        next_to_avoid = []
+        next_to_avoid: list = []
+        next_token: int | list[float]
 
         tokens = self.llm.encode(prompt).tolist()[0]
         item = None
 
         while not item:
-            next_token = self.llm.get_logits_from_input_ids(tokens)
+            if len(generated_tokens) > self.tokens_limit:
+                raise GenerationError(
+                    f"Too many tokens generated {self.tokens_limit} "
+                    "- Possible endless loop"
+                    " which may be due to an llm's mistake."
+                )
+            logits = self.llm.get_logits_from_input_ids(tokens)
             for token in next_to_avoid:
-                next_token[token] = float("-inf")
-            next_token = int(np.argmax(next_token))
+                logits[token] = float("-inf")
+            next_token = int(np.argmax(logits))
+            # print(self.llm.decode([next_token]), end="", flush=True)
             generated_tokens.append(next_token)
             try:
                 item = get_final(generated_tokens)
@@ -96,7 +110,10 @@ class ConstrainDecoding:
             dot = False
             generated = self.llm.decode(generated_tokens)
 
-            for char in generated:
+            for i, char in enumerate(generated):
+                if generated[0] == '-' and i == 0:
+                    final += char
+                    continue
                 if char in "0123456789.":
                     if char == '.':
                         if not dot:
@@ -108,7 +125,11 @@ class ConstrainDecoding:
                     return final
             return None
 
-        number = self.extract(prompt, get_final_number)
+        try:
+            number = self.extract(prompt, get_final_number)
+        except GenerationError as e:
+            number = "0"
+            print("\n[ERROR]", e)
 
         if '.' in number:
             return number, float(number)
@@ -143,7 +164,12 @@ class ConstrainDecoding:
                     return final
             return None
 
-        string = self.extract(prompt, get_final_string)
+        try:
+            string = self.extract(prompt, get_final_string)
+        except GenerationError as e:
+            string = '"'
+            print("\n[ERROR]", e)
+
         return '"' + string, string[:-1]
 
     def extract_boolean(self, prompt: str) -> tuple[str, bool]:
@@ -162,22 +188,20 @@ class ConstrainDecoding:
             return "false", False
         return "true", True
 
-    def extract_object_or_list(self, prompt: str) -> tuple[str, dict | list]:
-        if prompt.endswith('{'):
-            end = '}'
-        else:
-            end = ']'
+    def extract_object_or_list(self, prompt: str, type: type
+                               ) -> tuple[str, Any]:
 
-        def get_final_object_or_list(generated_tokens: list[int]
+        def get_final_object_or_list(generated_tokens: list[int],
                                      ) -> None | str:
-            if end == '}':
-                generated = "{"
-                delimiters = ['{']
-            else:
-                generated = "["
-                delimiters = ['[']
-            generated += self.llm.decode(generated_tokens)
+            delimiters = ["start"]
+            generated = self.llm.decode(generated_tokens)
             count = 0
+
+            if len(generated_tokens) == 1:
+                if ((type == dict and generated[0] != '{')
+                        or (type == list and generated[0] != '[')):
+                    raise GenerationError(
+                        "First char needs to be an opening delimiter.")
 
             for i, char in enumerate(generated):
                 match delimiters[-1]:
@@ -212,18 +236,23 @@ class ConstrainDecoding:
                             case _:
                                 pass
 
-                if len(delimiters) == 0:
+                if len(delimiters) == 1:
                     return generated[:i + 1]
             return None
 
-        value = self.extract(prompt, get_final_object_or_list)
-        if end == '}':
-            value = '{' + value
-        else:
-            value = '[' + value
         try:
-            value = json.loads(value)
+            value = self.extract(prompt, get_final_object_or_list)
+            json.loads(value)
+        except GenerationError as e:
+            if type == dict:
+                value = "{}"
+            else:
+                value = "[]"
+            print("\n[ERROR]", e)
         except json.JSONDecodeError:
-            value = dict() if end == '}' else list()
+            if type == dict:
+                value = "{}"
+            else:
+                value = "[]"
 
-        return value, json.dumps(value)
+        return value, json.loads(value)
