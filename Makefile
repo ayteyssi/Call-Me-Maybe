@@ -1,3 +1,5 @@
+ARGS ?=
+
 check_uv:
 	@command -v uv >/dev/null 2>&1 || { \
 		echo "Error: uv is not installed."; \
@@ -9,7 +11,7 @@ install: check_uv
 	uv sync
 
 run: check_uv
-	uv run python3 -m src
+	uv run python3 -m src ${ARGS}
 
 debug: check_uv
 	uv run python -m pdb main.py

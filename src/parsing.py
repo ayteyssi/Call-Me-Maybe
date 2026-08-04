@@ -7,8 +7,8 @@ try:
         ValidationError
     )
 except ModuleNotFoundError:
-    print("Please run 'make install' command to install all dependencies "
-          "in your environnement")
+    print("[ERROR] Please run 'make install' command to install "
+          "all dependencies in your environnement")
     exit()
 from enum import Enum
 import json
@@ -16,6 +16,7 @@ from typing import Any
 
 
 class PossibleType(Enum):
+    """Possible json types"""
     null = "null"
     number = "number"
     string = "string"
@@ -25,10 +26,12 @@ class PossibleType(Enum):
 
 
 class TypeFormat(BaseModel):
+    """A BaseModel to validate a json type"""
     type: PossibleType
 
 
 class Function(BaseModel):
+    """A BaseModel to validate the function_definitions json file"""
     name: str = Field(min_length=1)
     description: str
     parameters: dict[str, TypeFormat]
@@ -39,11 +42,12 @@ class Function(BaseModel):
                             ) -> dict[str, TypeFormat]:
         for key in parameters.keys():
             if len(key) < 1:
-                raise ValueError("A parameter's name cannot be empty")
+                raise ValueError("[ERROR] A parameter's name cannot be empty")
         return parameters
 
 
 class Prompt(BaseModel):
+    """A BaseModel to validate the function_calling json file"""
     prompt: str
 
     @field_validator('prompt')
@@ -53,6 +57,7 @@ class Prompt(BaseModel):
             if prompt[i] == '\\':
                 if prompt[i + 1] == 'u':
                     raise ValueError(
+                        "[ERROR] "
                         "This program doesnt work well with Unicode characters"
                     )
                 else:
@@ -62,6 +67,16 @@ class Prompt(BaseModel):
 
 
 def parse_file(json_file: str, model: type) -> list[dict]:
+    """
+    Parse a json file containing an array of objects.
+
+    Keyword arguments:
+    json_file -- path/file_name to access the file
+    model     -- a BaseModel to validate the format of objects
+    """
+    if not json_file.endswith(".json"):
+        raise ValueError("[ERROR] Input and output files"
+                         " need to be *.json files")
     try:
         with open(json_file) as f:
             objects = json.loads(f.read())
@@ -69,11 +84,11 @@ def parse_file(json_file: str, model: type) -> list[dict]:
     except json.JSONDecodeError as e:
         raise e
     except FileNotFoundError:
-        raise FileNotFoundError(f"ERROR: File '{json_file}' not found.")
+        raise FileNotFoundError(f"[ERROR] File '{json_file}' not found.")
     except UnicodeDecodeError:
-        raise ValueError("ERROR: Could not open file")
+        raise ValueError("[ERROR] Could not open file")
     except OSError as e:
-        raise OSError(f"ERROR: {e} ({type(e).__name__})")
+        raise OSError(f"[ERROR] {e} ({type(e).__name__})")
 
     if not isinstance(objects, list):
         raise ValueError(f"Format error in {json_file}")
@@ -100,10 +115,18 @@ def raise_argv_error() -> None:
 
 
 def parse_argv() -> dict[str, Any]:
+    """
+    Fill a dict indicating the files to use for input and output.
+    Raises errors in case there is any format error in argv.
+    """
     argv.pop(0)
     files = {}
     if len(argv) > 6 or len(argv) % 2 == 1:
         raise_argv_error()
+    for i, arg in enumerate(argv):
+        if (i % 2 == 0 and arg not in ["--functions_definition",
+                                       "--input", "--output"]):
+            raise_argv_error()
 
     try:
         findex = argv.index("--functions_definition")
@@ -131,6 +154,9 @@ def parse_argv() -> dict[str, Any]:
         files["output"] = "data/output/function_calls.json"
     else:
         files["output"] = argv[oindex + 1]
+        if not files["output"].endswith(".json"):
+            raise ValueError("[ERROR] Input and output files"
+                             " need to be *.json files")
 
     possible_flags = [
         "--functions_definition",
@@ -146,17 +172,23 @@ def parse_argv() -> dict[str, Any]:
 
 
 def get_input() -> tuple[dict[str, list[dict]], str]:
+    """
+    Call functions to parse argv, then parses the indicated json files
+    """
     input = parse_argv()
     try:
         input["functions"] = (
             parse_file(input["functions"], Function))
+        if len(input["functions"]) == 0:
+            raise ValueError("[ERROR] There must be at least one "
+                             "function definition")
     except json.JSONDecodeError as e:
-        raise json.JSONDecodeError(f"{input["functions"]} - "
+        raise json.JSONDecodeError(f"[ERROR] {input["functions"]} - "
                                    + e.msg, e.doc, e.pos)
     try:
         input["input"] = parse_file(input["input"], Prompt)
     except json.JSONDecodeError as e:
-        raise json.JSONDecodeError(f"{input["input"]} - "
+        raise json.JSONDecodeError(f"[ERROR] {input["input"]} - "
                                    + e.msg, e.doc, e.pos)
 
     output_file = input["output"]

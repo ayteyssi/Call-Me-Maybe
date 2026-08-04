@@ -5,15 +5,28 @@ from typing import Any
 
 
 class Engine:
+    """A manager for the llm to produce a formatted output"""
+
     def __init__(self,
                  llm: Small_LLM_Model,
                  params: dict) -> None:
+        """Engine class constructor to initialize the object
+
+        Keyword arguments:
+        llm    -- an object representing a llm having encode, decode,
+                  get_logits_from_input_ids and get_path_to_vocab_file methods
+        params -- a dict containing functions definitions and prompts to answer
+        """
         self.llm = llm
         self.params = params
         self.tree = self.create_tree()
         self.cd = ConstrainDecoding(llm)
 
     def create_tree(self) -> dict:
+        """
+        Create a tree structure with functions name's logits.
+        This tree will be used to do some constrained decoding and batching.
+        """
         functions = self.params["functions"]
         quote_token = self.llm.encode("\"").tolist()[0][0]
         encoded_funcs = [
@@ -35,6 +48,13 @@ class Engine:
         return tree
 
     def get_parameters(self, prompt: str, func_name: str) -> dict[str, Any]:
+        """
+        Fill the parameters field for the output of a user's prompt
+
+        Keyword arguments:
+        prompt    -- the prompt that will be submitted to the llm
+        func_name -- the function already chosen by the llm
+        """
         parameters = {}
         for func in self.params["functions"]:
             if func["name"] == func_name:
@@ -50,6 +70,12 @@ class Engine:
         return result
 
     def get_function(self, func_name: str) -> dict:
+        """
+        Return the dict containing the function's definition.
+
+        Keyword arguments:
+        func_name -- the function's name which will be looked for
+        """
         func: dict
         for func in self.params["functions"]:
             if func["name"] == func_name:
@@ -59,6 +85,14 @@ class Engine:
     def process_prompt(self,
                        prompt: str,
                        user_query: str) -> dict:
+        """
+        Call the llm to choose a function's name and parameters to satisfy the
+        user's query.
+
+        Keyword arguments:
+        prompt     -- the base prompt containing context for the llm
+        user_query -- the user's query the llm needs to respond
+        """
         prompt += PromptFiller.fill_user_s_prompt(user_query)
         prompt += PromptFiller.fill_assistant_json_start()
         tokens = self.llm.encode(prompt).tolist()[0]
@@ -76,6 +110,9 @@ class Engine:
         return result
 
     def process_prompts(self) -> list[dict]:
+        """
+        Put the result to every prompt in the result list
+        """
         output = []
         prompt = PromptFiller.build_base_prompt(self.params["functions"])
         for query in self.params["input"]:

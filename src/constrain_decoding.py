@@ -2,39 +2,82 @@ try:
     from llm_sdk.llm_sdk import Small_LLM_Model
     import numpy as np
 except ModuleNotFoundError:
-    print("Please run 'make install' command to install all dependencies "
-          "in your environnement")
+    print("[ERROR] Please run 'make install' command to install "
+          "all dependencies in your environnement")
     exit()
 from typing import Callable, Any
 import json
 
 
 class GenerationError(Exception):
+    """
+    A custom Exception to indicate that the llm generated something
+    that leads to an error.
+    """
+
     def __init__(self, message: str) -> None:
+        """GenerationError class constructor to initialize the object
+
+        Keyword arguments:
+        message -- the error message that will be displayed
+        """
         self.message = message
         super().__init__(message)
 
 
 class ConstrainDecoding:
+    """
+    A manager for the llm to generate correctly formatted json types, and
+    coherent responses given the context.
+    """
+
     def __init__(self, llm: Small_LLM_Model) -> None:
+        """ConstrainDecoding class constructor to initialize the object
+
+        Keyword arguments:
+        llm -- an object representing a llm having encode, decode,
+               get_logits_from_input_ids and get_path_to_vocab_file methods
+        """
         self.llm = llm
         self.encoded_false = llm.encode("false").tolist()[0]
         self.encoded_true = llm.encode("true").tolist()[0]
+        self.encoded_quote = llm.encode("\"").tolist()[0][0]
         self.tokens_limit = 100
 
     def get_constrained_next_token(self,
                                    tokens: list[int],
                                    valid_next_tokens: list[int]) -> int:
+        """
+        Call the llm to chose between the valid tokens.
+
+        Keyword arguments:
+        tokens            -- the prompt's token
+        valid_next_tokens -- litteral
+        """
         logits = self.llm.get_logits_from_input_ids(tokens)
         constrained_logits = list()
 
+        if self.encoded_quote in valid_next_tokens:
+            if self.llm.decode([int(np.argmax(constrained_logits
+                                              ))]).startswith("\""):
+                return valid_next_tokens[self.encoded_quote]
+
         for i in valid_next_tokens:
             constrained_logits.append(logits[i])
-        return valid_next_tokens[np.argmax(constrained_logits)]
+        return valid_next_tokens[int(np.argmax(constrained_logits))]
 
     def get_constrained_value(self,
                               tokens: list[int],
                               tree: dict) -> str:
+        """
+        Use constrained decoding on the llm's generation to get a final
+        value in the tree.
+
+        Keyword arguments:
+        tokens -- the prompt's token
+        tree   -- the tree structure representing the available choices
+                  of tokens
+        """
         while not isinstance(tree, str):
             available_paths = list(tree.keys())
             if len(available_paths) > 1:
@@ -47,6 +90,14 @@ class ConstrainDecoding:
         return tree
 
     def get_parameter(self, prompt: str, param_type: str) -> tuple[str, Any]:
+        """
+        Select the right way to use the llm depending on the
+        param's content's type to generate.
+
+        Keyword arguments:
+        prompt     -- the prompt that will be submitted to the llm
+        param_type -- the param's content's type to generate
+        """
         value: Any
         match param_type:
             case "null":
@@ -63,14 +114,24 @@ class ConstrainDecoding:
             case "array":
                 content, value = self.extract_object_or_list(prompt, list)
             case _:
-                raise ValueError("Impossible to happen but now mypy is happy")
+                raise ValueError("Impossible to happen because of validation "
+                                 "but now mypy is happy")
 
         return content, value
 
-    def extract(self, prompt: str,
+    def extract(self,
+                prompt: str,
                 get_final: Callable[[list[int]], None | str]) -> str:
+        """
+        Call the llm in order to generate a correct continuation
+        for the prompt.
+
+        Keyword arguments:
+        prompt    -- the prompt that will be submitted to the llm
+        get_final -- a function telling if the llm can stop generating, or
+                     if what was generated leads to an error
+        """
         generated_tokens = []
-        next_to_avoid: list = []
         next_token: int | list[float]
 
         tokens = self.llm.encode(prompt).tolist()[0]
@@ -84,28 +145,44 @@ class ConstrainDecoding:
                     " which may be due to an llm's mistake."
                 )
             logits = self.llm.get_logits_from_input_ids(tokens)
-            for token in next_to_avoid:
-                logits[token] = float("-inf")
-            next_token = int(np.argmax(logits))
-            # print(self.llm.decode([next_token]), end="", flush=True)
-            generated_tokens.append(next_token)
-            try:
-                item = get_final(generated_tokens)
-            except GenerationError:
-                next_to_avoid.append(next_token)
-                generated_tokens.pop()
-            else:
-                tokens.append(next_token)
-                next_to_avoid = []
+            while True:
+                next_token = int(np.argmax(logits))
+                #print(self.llm.decode([next_token]), end="", flush=True)
+                generated_tokens.append(next_token)
+                try:
+                    item = get_final(generated_tokens)
+                    tokens.append(next_token)
+                    break
+                except GenerationError:
+                    logits[next_token] = float("-inf")
+                    generated_tokens.pop()
 
         return item
 
     def extract_null(self, prompt: str) -> tuple[str, None]:
+        """
+        Generates a correct value for the json null type
+        """
         return "null", None
 
     def extract_number(self, prompt: str) -> tuple[str, int | float]:
+        """
+        Generate a correct value for the json number type
+
+        Keyword arguments:
+        prompt -- the prompt that will be submitted to the llm
+        """
 
         def get_final_number(generated_tokens: list[int]) -> None | str:
+            """
+            Tell if the llm can stop generating, or if what was generated
+            leads to an error.
+
+            Keyword arguments:
+            generated_tokens -- the tokens of the prompt the llm needs
+                                to generate the continuation
+            """
+
             final = ""
             dot = False
             generated = self.llm.decode(generated_tokens)
@@ -136,8 +213,23 @@ class ConstrainDecoding:
         return number, int(number)
 
     def extract_string(self, prompt: str) -> tuple[str, str]:
+        """
+        Generates a correct value for the json string type
+
+        Keyword arguments:
+        prompt -- the prompt that will be submitted to the llm
+        """
 
         def get_final_string(generated_tokens: list[int]) -> None | str:
+            """
+            Tell if the llm can stop generating, or if what was generated
+            leads to an error.
+
+            Keyword arguments:
+            generated_tokens -- the tokens of the prompt the llm needs
+                                to generate the continuation
+            """
+
             final = ""
             generated = self.llm.decode(generated_tokens)
 
@@ -173,6 +265,13 @@ class ConstrainDecoding:
         return '"' + string, string[:-1]
 
     def extract_boolean(self, prompt: str) -> tuple[str, bool]:
+        """
+        Generates a correct value for the json boolean type
+
+        Keyword arguments:
+        prompt -- the prompt that will be submitted to the llm
+        """
+
         diff_index = 0
         for i in range(min(len(self.encoded_false), len(self.encoded_true))):
             if self.encoded_false[i] != self.encoded_true[i]:
@@ -190,9 +289,25 @@ class ConstrainDecoding:
 
     def extract_object_or_list(self, prompt: str, type: type
                                ) -> tuple[str, Any]:
+        """
+        Generates a correct value for the json object or array type
+
+        Keyword arguments:
+        prompt -- the prompt that will be submitted to the llm
+        type   -- precisions on the type (object(dict) or array(list))
+        """
 
         def get_final_object_or_list(generated_tokens: list[int],
                                      ) -> None | str:
+            """
+            Tell if the llm can stop generating, or if what was generated
+            leads to an error.
+
+            Keyword arguments:
+            generated_tokens -- the tokens of the prompt the llm needs
+                                to generate the continuation
+            """
+
             delimiters = ["start"]
             generated = self.llm.decode(generated_tokens)
             count = 0

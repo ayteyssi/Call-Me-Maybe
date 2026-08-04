@@ -1,11 +1,24 @@
 from .parsing import get_input
-from llm_sdk.llm_sdk import Small_LLM_Model
+try:
+    from llm_sdk.llm_sdk import Small_LLM_Model
+except ModuleNotFoundError:
+    print("[ERROR] Please run 'make install' command to install "
+          "all dependencies in your environnement")
+    exit()
 from .engine import Engine
 import json
 from pathlib import Path
 
 
 def output_result(file: str, result: str) -> None:
+    """
+    Create a json file (and it's path if the directory does not already exist)
+    and outputs the result of the preceding program.
+
+    Keyword arguments:
+    file   -- path/file_name(.json) to access the output file
+    result -- the program's result to output
+    """
     try:
         Path(file).parent.mkdir(parents=True, exist_ok=True)
         with open(file, "w") as f:
