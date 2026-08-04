@@ -14,7 +14,7 @@ run: check_uv
 	uv run python3 -m src ${ARGS}
 
 debug: check_uv
-	uv run python -m pdb main.py
+	uv run python -m pdb main.py ${ARGS}
 
 clean:
 	@rm -rf src/*cache* llm_sdk/llm_sdk/*cache* .*cache*

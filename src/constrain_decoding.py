@@ -9,6 +9,14 @@ from typing import Callable, Any
 import json
 
 
+def count_backslashes(string: str) -> int:
+    count = 0
+    for char in string:
+        if char == '\\':
+            count += 1
+    return count
+
+
 class GenerationError(Exception):
     """
     A custom Exception to indicate that the llm generated something
@@ -39,10 +47,10 @@ class ConstrainDecoding:
                get_logits_from_input_ids and get_path_to_vocab_file methods
         """
         self.llm = llm
-        self.encoded_false = llm.encode("false").tolist()[0]
-        self.encoded_true = llm.encode("true").tolist()[0]
-        self.encoded_quote = llm.encode("\"").tolist()[0][0]
-        self.tokens_limit = 100
+        self.encoded_false: list[int] = llm.encode("false").tolist()[0]
+        self.encoded_true: list[int] = llm.encode("true").tolist()[0]
+        self.encoded_quote: int = llm.encode("\"").tolist()[0][0]
+        self.tokens_limit: int = 100
 
     def get_constrained_next_token(self,
                                    tokens: list[int],
@@ -55,7 +63,7 @@ class ConstrainDecoding:
         valid_next_tokens -- litteral
         """
         logits = self.llm.get_logits_from_input_ids(tokens)
-        constrained_logits = list()
+        constrained_logits: list[float] = list()
 
         if self.encoded_quote in valid_next_tokens:
             if self.llm.decode([int(np.argmax(constrained_logits
@@ -86,7 +94,10 @@ class ConstrainDecoding:
             else:
                 next_token = available_paths[0]
             tokens.append(next_token)
+            generated = self.llm.decode([next_token])
+            print(generated, end="", flush=True)
             tree = tree[next_token]
+        print()
         return tree
 
     def get_parameter(self, prompt: str, param_type: str) -> tuple[str, Any]:
@@ -106,6 +117,7 @@ class ConstrainDecoding:
                 content, value = self.extract_number(prompt)
             case "string":
                 prompt += '"'
+                print("\"", end="", flush=True)
                 content, value = self.extract_string(prompt)
             case "boolean":
                 content, value = self.extract_boolean(prompt)
@@ -131,8 +143,10 @@ class ConstrainDecoding:
         get_final -- a function telling if the llm can stop generating, or
                      if what was generated leads to an error
         """
-        generated_tokens = []
+        generated_tokens: list[int] = []
         next_token: int | list[float]
+        generated_len = 0
+        generated = ""
 
         tokens = self.llm.encode(prompt).tolist()[0]
         item = None
@@ -147,22 +161,30 @@ class ConstrainDecoding:
             logits = self.llm.get_logits_from_input_ids(tokens)
             while True:
                 next_token = int(np.argmax(logits))
-                #print(self.llm.decode([next_token]), end="", flush=True)
                 generated_tokens.append(next_token)
                 try:
                     item = get_final(generated_tokens)
-                    tokens.append(next_token)
+                    if not item:
+                        tokens.append(next_token)
+                        generated = self.llm.decode([next_token])
+                        print(generated,
+                              end="",
+                              flush=True)
+                        generated_len += len(generated)
+
                     break
                 except GenerationError:
                     logits[next_token] = float("-inf")
                     generated_tokens.pop()
 
+        print(item[generated_len - count_backslashes(item):])
         return item
 
     def extract_null(self, prompt: str) -> tuple[str, None]:
         """
         Generates a correct value for the json null type
         """
+        print("null")
         return "null", None
 
     def extract_number(self, prompt: str) -> tuple[str, int | float]:
@@ -284,7 +306,9 @@ class ConstrainDecoding:
         logits = self.llm.get_logits_from_input_ids(tokens)
         if (logits[self.encoded_false[diff_index]] >
                 logits[self.encoded_true[diff_index]]):
+            print("false")
             return "false", False
+        print("true")
         return "true", True
 
     def extract_object_or_list(self, prompt: str, type: type

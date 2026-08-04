@@ -64,6 +64,7 @@ class Engine:
         result = dict()
         for key in parameters.keys():
             prompt += PromptFiller.fill_param_name(key)
+            print(f"{key}: ", end="", flush=True)
             content, result[key] = (
                 self.cd.get_parameter(prompt, parameters[key]["type"]))
             prompt += PromptFiller.fill_param_content(content)
@@ -100,12 +101,15 @@ class Engine:
 
         result = dict()
         result["prompt"] = user_query
+        print("Prompt:", user_query)
+        print("Chosen function: \"", end="", flush=True)
         result["name"] = self.cd.get_constrained_value(tokens, self.tree)
 
         prompt = PromptFiller.rebuild_prompt(self.get_function(result["name"]))
         prompt += PromptFiller.fill_user_s_prompt(user_query)
         prompt += PromptFiller.fill_assistant_json_start()
         prompt += PromptFiller.fill_until_params(result["name"])
+        print("Parameters:")
         result["parameters"] = self.get_parameters(prompt, result["name"])
         return result
 
@@ -117,4 +121,5 @@ class Engine:
         prompt = PromptFiller.build_base_prompt(self.params["functions"])
         for query in self.params["input"]:
             output.append(self.process_prompt(prompt, query["prompt"]))
+            print()
         return output

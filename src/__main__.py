@@ -44,4 +44,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # main()
+    llm = Small_LLM_Model()
+    print(llm.encode("fn_add_numbers"))
+    print(llm.encode("fn_reverse_strings"))
