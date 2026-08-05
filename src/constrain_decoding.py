@@ -220,6 +220,10 @@ class ConstrainDecoding:
                         else:
                             raise GenerationError("Multiple points generated")
                     final += char
+                elif len(final) == 0:
+                    raise GenerationError(
+                        "At least a number must be generated"
+                    )
                 else:
                     return final
             return None

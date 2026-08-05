@@ -31,20 +31,29 @@ def output_result(file: str, result: str) -> None:
 
 
 def main() -> None:
+    """
+    Run the parsing, create an instance of the llm, run the main program
+    and output it.
+    When instantiating the llm, the default llm model is Qwen/Qwen3-0.6B
+    But other llm models (such as Qwen3/Qwen3-1.7B or
+    HuggingFaceTB/SmolLM2-1.7B-Instruct) can be used by putting it in the
+    first parameter of the instantiation.
+    """
     try:
         params, output_file = get_input()
     except Exception as e:
         print(e)
         return
 
-    llm = Small_LLM_Model()
+    try:
+        llm = Small_LLM_Model()
+    except Exception:
+        print("[ERROR] Could not load the requested llm Model")
+        return
     result = Engine(llm, params).process_prompts()
 
     output_result(output_file, json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":
-    # main()
-    llm = Small_LLM_Model()
-    print(llm.encode("fn_add_numbers"))
-    print(llm.encode("fn_reverse_strings"))
+    main()
