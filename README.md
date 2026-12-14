@@ -143,11 +143,11 @@ But two other bonuses have been implemented:
 
 To change the used LLM model, you can precise the value in the main on the line instantiating the LLM (`src/__main__.p`y -- `line 49`).
 
-When instantiating the llm, the default llm model is `Qwen/Qwen3-0.6B` But other llm models (such as `Qwen3/Qwen3-1.7B` or `HuggingFaceTB/SmolLM2-1.7B-Instruct`) can be used by putting it in the first parameter of the instantiation.
+When instantiating the llm, the default llm model is `Qwen/Qwen3-0.6B` But other llm models (such as `Qwen/Qwen3-1.7B` or `HuggingFaceTB/SmolLM2-1.7B-Instruct`) can be used by putting it in the first parameter of the instantiation.
 
 e.g. :
 ```python
-llm = Small_LLM_Model("Qwen3/Qwen3-1.7B")
+llm = Small_LLM_Model("Qwen/Qwen3-1.7B")
 ```
 
 ### Visualizer
